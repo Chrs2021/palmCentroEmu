@@ -1,0 +1,35 @@
+# never commit a ROM, a flash dump or anything taken from one
+roms/
+*.rom
+*.ROM
+*.nb0
+*.img
+*.bin
+*.dump
+*.prc
+*.pdb
+*.pnd
+# build output
+build/
+
+# the user's Treo 755p updater (ROM): never commit
+PALM/
+*.zip
+*.oprc
+*.bprc
+
+# screens the user's ROM draws (its artwork): local only
+docs/boot-splash.png
+docs/launcher.png
+docs/centro-launcher.png
+
+# the user's Centro ROM, split into its databases: never commit
+Palm CentroGSM.split/
+
+# build and editor droppings
+emu/target/
+__pycache__/
+.DS_Store
+
+# release archives (the workflow makes them; never commit)
+dist/

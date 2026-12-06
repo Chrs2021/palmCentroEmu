@@ -1,0 +1,31 @@
+[package]
+name = "palm-emu"
+version = "0.1.0"
+edition = "2021"
+description = "Palm Treo 755p (PXA270) emulator, a Rust port of uARM's PXA27x machine"
+license = "GPL-3.0-only"
+
+[features]
+default = ["window"]
+# the window front end (macOS, Linux, Windows) and its sound; the phone builds without it
+window = ["dep:minifb", "dep:cpal"]
+# PALM_PROF=FILE: the program counter sampled 1000 times a second (Linux, aarch64), for a look
+# at where the time goes on the phone (no perf there)
+sampler = ["dep:libc"]
+
+[dependencies]
+# the CPU, the sibling repository armCore: clone it beside this one
+arm-core = { path = "../../armCore" }
+minifb = { version = "0.28", optional = true }
+libc = { version = "0.2", optional = true }
+
+# sound in the window outside the Mac (which uses AudioToolbox directly): ALSA, WASAPI
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+cpal = { version = "0.15", optional = true }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = 1

@@ -1,0 +1,112 @@
+# Build palm-emu for every platform and, given a tag, put the builds in a draft GitHub release.
+# Run it from the Actions tab or with
+#   gh workflow run release.yml -f tag=v0.2.0
+# Each platform builds on a GitHub runner of its own (macOS on Apple silicon, macos-latest, for both Mac
+# architectures; Linux x86_64 and arm64 on Ubuntu 22.04, so the binaries run on glibc 2.35 and
+# newer; Windows x86_64). arm-core, the CPU, is its own public repository, checked out
+# beside this one (emu/Cargo.toml: ../../armCore). No ROM is in this repository or in a build: each user brings their own.
+# The release stays a draft until someone publishes it.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.2.0); empty: build only, the archives as workflow artifacts"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin, test: true }
+          - { name: macos-x86_64, os: macos-latest, target: x86_64-apple-darwin, test: false }
+          - { name: linux-x86_64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, test: true }
+          - { name: linux-arm64, os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, test: true }
+          - { name: windows-x86_64, os: windows-2022, target: x86_64-pc-windows-msvc, test: true }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: palmCentroEmu
+      - uses: actions/checkout@v4
+        with:
+          repository: Chrs2021/armCore
+          path: armCore
+      - name: Linux libraries (the window's X11/Wayland, ALSA for sound)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev libxcursor-dev >/dev/null
+      - name: Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+          rustup default stable
+          rustc --version
+      - name: Test (arm-core, palm-emu)
+        if: matrix.test
+        shell: bash
+        run: |
+          (cd armCore && cargo test --release)
+          (cd palmCentroEmu/emu && cargo test --release --locked --target ${{ matrix.target }})
+      - name: Build
+        shell: bash
+        working-directory: palmCentroEmu/emu
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package
+        id: package
+        shell: bash
+        run: |
+          tag="${{ inputs.tag }}"
+          version="${tag:-$(git -C palmCentroEmu rev-parse --short HEAD)}"
+          dir="palm-emu-$version-${{ matrix.name }}"
+          mkdir -p "$dir/docs"
+          exe=palm-emu
+          [ "${{ runner.os }}" = Windows ] && exe=palm-emu.exe
+          cp "palmCentroEmu/emu/target/${{ matrix.target }}/release/$exe" "$dir/"
+          cp palmCentroEmu/LICENSE "$dir/"
+          cp palmCentroEmu/docs/usage.md "$dir/README.md"
+          cp palmCentroEmu/docs/radio.md palmCentroEmu/docs/debugging.md palmCentroEmu/docs/usb-and-data.md palmCentroEmu/docs/roms.md "$dir/docs/"
+          if [ "${{ runner.os }}" = Linux ]; then ldd "$dir/$exe" || true; fi
+          if [ "${{ runner.os }}" = Windows ]; then
+            7z a -tzip -bso0 "$dir.zip" "$dir"
+            echo "file=$dir.zip" >> "$GITHUB_OUTPUT"
+          else
+            tar czf "$dir.tar.gz" "$dir"
+            echo "file=$dir.tar.gz" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ steps.package.outputs.file }}
+          if-no-files-found: error
+
+  release:
+    if: inputs.tag != ''
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          (cd dist && sha256sum * > SHA256SUMS)
+          gh release create "${{ inputs.tag }}" dist/* --repo "${{ github.repository }}" --draft --target "${{ github.sha }}" \
+            --title "palm-emu ${{ inputs.tag }}" \
+            --notes "palm-emu for macOS (Apple silicon, Intel), Linux (x86_64, arm64) and Windows (x86_64). No ROM is included: bring your own (README.md in each archive). SHA256SUMS lists the archives' checksums."

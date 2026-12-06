@@ -1,0 +1,3 @@
+[submodule "third_party/uARM"]
+	path = third_party/uARM
+	url = https://github.com/uARM-Palm/uARM
